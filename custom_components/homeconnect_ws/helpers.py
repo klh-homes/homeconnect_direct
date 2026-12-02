@@ -497,6 +497,16 @@ def prepare_program_start(
     if program.execution not in ("startonly", "selectandstart"):
         _invalid(f"Program does not support start: {program_key}")
 
+    return program, encode_program_options(appliance, description, program, requested_options)
+
+
+def encode_program_options(
+    appliance: HomeAppliance,
+    description: DeviceDescription,
+    program: Program,
+    requested_options: dict[str, str | int | float | bool],
+) -> dict[int, str | int | float | bool]:
+    """Validate explicit options against the target program and encode their wire values."""
     program_description = next(
         (item for item in description.get("program", []) if item["uid"] == program.uid),
         None,
@@ -520,4 +530,4 @@ def prepare_program_start(
             _invalid(f"Option is not writable for target program: {name}")
 
         result[option.uid] = _validate_value(name, value, definition, option.enum)
-    return program, result
+    return result

@@ -38,6 +38,58 @@ start_program_with_options:
       selector:
         object:
 
+select_hob_power_program:
+  name: Select hob power and timer
+  description: >-
+    Send one selection for an independent zone on a Bosch PXY875KW1E/60.
+    Confirm the requested zone and settings on the hob.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: homeconnect_ws
+    zone:
+      name: Cooking zone
+      required: true
+      selector:
+        select:
+          options: [FrontLeft, RearLeft, RearRight, FrontRight]
+    power_level:
+      name: Power level
+      description: 'Profile label, for example "15" for level 1.5. Omit to keep the active zone’s heat.'
+      required: false
+      selector:
+        text:
+    duration:
+      name: Shut-off timer in seconds
+      description: Omit to keep the zone’s remaining time, or start without a timer on an idle zone.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 26640
+          step: 1
+          mode: box
+
+select_hob_zone_off:
+  name: Request hob zone off
+  description: >-
+    Request Off for an active, independent zone on a Bosch PXY875KW1E/60.
+    Check the zone on the panel and confirm the selection there.
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: homeconnect_ws
+    zone:
+      name: Active cooking zone
+      required: true
+      selector:
+        select:
+          options: [FrontLeft, RearLeft, RearRight, FrontRight]
+
 set_start_in:
   fields:
     device_id:

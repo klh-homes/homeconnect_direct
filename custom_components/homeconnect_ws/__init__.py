@@ -33,6 +33,7 @@ from .const import (
 from .coordinator import HomeConnectCoordinator
 from .entity_descriptions import get_available_entities
 from .helpers import error_decorator, get_config_entry_from_call, prepare_program_start
+from .hob_selection import register_hob_selection
 
 if TYPE_CHECKING:
     from homeassistant.core import Event, HomeAssistant, ServiceCall, ServiceResponse
@@ -250,6 +251,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         )
 
     hass.services.async_register(DOMAIN, "start_program", handle_start_program)
+    register_hob_selection(hass)
     hass.services.async_register(
         DOMAIN,
         "start_program_with_options",
