@@ -31,6 +31,22 @@ PARALLEL_UPDATES = 0
 _STEP_TOLERANCE = 1e-6
 
 
+def _format_allowed_values(values: list[int]) -> str:
+    """Summarize sorted integer enum keys into compact ranges (e.g. '0, 30-99')."""
+    if not values:
+        return ""
+    ranges: list[str] = []
+    start = prev = values[0]
+    for item in values[1:]:
+        if item == prev + 1:
+            prev = item
+            continue
+        ranges.append(str(start) if start == prev else f"{start}-{prev}")
+        start = prev = item
+    ranges.append(str(start) if start == prev else f"{start}-{prev}")
+    return ", ".join(ranges)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,  # noqa: ARG001
     config_entry: HCConfigEntry,
@@ -67,9 +83,11 @@ class HCNumber(HCEntity, NumberEntity):
         await super().callback(entity)
 
     @property
-    def native_value(self) -> int | float:
+    def native_value(self) -> int | float | None:
         if self._expired:
             return 0
+        if getattr(self._entity, "enum", None):
+            return self._entity.value_raw
         return self._entity.value
 
     @property
@@ -135,11 +153,26 @@ class HCNumber(HCEntity, NumberEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="invalid_coffee_quantity"
             )
+        raw_value = int(value)
+        enum = getattr(self._entity, "enum", None)
+        if enum and raw_value not in enum:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_enum_number",
+                translation_placeholders={
+                    "value": str(raw_value),
+                    "allowed": _format_allowed_values(sorted(enum)),
+                    "unit": str(self.native_unit_of_measurement or ""),
+                },
+            )
         try:
-            await self._entity.set_value(int(value))
+            if enum:
+                await self._entity.set_value_raw(raw_value)
+            else:
+                await self._entity.set_value(raw_value)
         except CodeResponsError as exc:
             if exc.code == 527 and await write_through_selected_program(
-                self._runtime_data, self._entity, int(value)
+                self._runtime_data, self._entity, raw_value
             ):
                 return
             if (

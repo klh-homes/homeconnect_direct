@@ -3,11 +3,24 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from unittest.mock import MagicMock
 
+import pytest
+from custom_components.homeconnect_ws import HCData
 from custom_components.homeconnect_ws.entity_descriptions import get_available_entities
+from custom_components.homeconnect_ws.number import HCNumber
+from custom_components.homeconnect_ws.sensor import HCSensor
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.number import NumberDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
-from homeconnect_websocket.entities import Access, DeviceDescription, EntityDescription
+from homeassistant.exceptions import ServiceValidationError
+from homeconnect_websocket.entities import (
+    Access,
+    DeviceDescription,
+    EntityDescription,
+    OptionDescription,
+)
+from homeconnect_websocket.message import Action, Message
 
 if TYPE_CHECKING:
     from homeconnect_websocket.testutils import MockApplianceType
@@ -109,3 +122,109 @@ async def test_target_temperature_comes_from_the_status(
     assert description.entity == name
     assert description.device_class is SensorDeviceClass.TEMPERATURE
     assert description.entity_registry_enabled_default
+
+
+PROBE_V2_ENUM = {"0": "Off", **{str(t): f"{t}dC" for t in range(30, 100)}}
+PROBE_V2_STATUS = "Cooking.Oven.Status.Cavity.001.MeatProbeTemperatureV2"
+PROBE_V2_OPTION = "Cooking.Oven.Option.MeatProbeTemperatureV2"
+
+
+async def test_target_temperature_prefers_v2_status_over_server_status(
+    mock_homeconnect_appliance: MockApplianceType,
+) -> None:
+    """MeatProbeTemperatureV2 status stays available and maps Off->None, 53dC->53."""
+    server_name = "Cooking.Oven.Status.Server.Cavity.001.MeatProbeSetpointTemperatureCelsius"
+    appliance = await mock_homeconnect_appliance(
+        description=DeviceDescription(
+            info={"type": "Oven", "deviceID": "oven_1"},
+            status=[
+                _status(2071, server_name),
+                EntityDescription(
+                    uid=6325,
+                    name=PROBE_V2_STATUS,
+                    protocolType="Integer",
+                    access=Access.READ,
+                    available=True,
+                    enumeration=PROBE_V2_ENUM,
+                ),
+                _status(6084, "Cooking.Oven.Status.Cavity.001.CurrentTemperature"),
+            ],
+        )
+    )
+    available = get_available_entities(appliance)
+    sensors = {item.key: item for item in available["sensor"]}
+    description = sensors["sensor_oven_meatprobe_target_temperature_001"]
+    assert description.entity == PROBE_V2_STATUS
+    assert description.device_class is SensorDeviceClass.TEMPERATURE
+
+    runtime_data = HCData(
+        appliance=appliance,
+        device_info=MagicMock(),
+        available_entity_descriptions=available,
+        coordinator=MagicMock(connected=True),
+    )
+    sensor = HCSensor(description, runtime_data)
+    assert sensor.options is None
+
+    await appliance.entities[PROBE_V2_STATUS].update({"value": 0})
+    assert sensor.native_value is None
+
+    await appliance.entities[PROBE_V2_STATUS].update({"value": 53})
+    assert sensor.native_value == 53
+
+
+async def test_meatprobe_v2_option_reads_and_writes_raw_temperature(
+    mock_homeconnect_appliance: MockApplianceType,
+) -> None:
+    """MeatProbeTemperatureV2 option exposes a writable number entity."""
+    appliance = await mock_homeconnect_appliance(
+        description=DeviceDescription(
+            info={"type": "Oven", "deviceID": "oven_1"},
+            option=[
+                OptionDescription(
+                    uid=5144,
+                    name=PROBE_V2_OPTION,
+                    protocolType="Integer",
+                    access=Access.READ_WRITE,
+                    available=True,
+                    min=0,
+                    max=99,
+                    enumeration=PROBE_V2_ENUM,
+                )
+            ],
+        )
+    )
+    available = get_available_entities(appliance)
+    numbers = {item.key: item for item in available["number"]}
+    description = numbers["number_oven_meatprobe_temperature"]
+    assert description.entity == PROBE_V2_OPTION
+    assert description.device_class is NumberDeviceClass.TEMPERATURE
+
+    runtime_data = HCData(
+        appliance=appliance,
+        device_info=MagicMock(),
+        available_entity_descriptions=available,
+        coordinator=MagicMock(connected=True),
+    )
+    number = HCNumber(description, runtime_data)
+    await appliance.entities[PROBE_V2_OPTION].update({"value": 53})
+    assert number.native_value == 53
+
+    await appliance.entities[PROBE_V2_OPTION].update({"value": 0})
+    assert number.native_value == 0
+
+    await number.async_set_native_value(59)
+    appliance.session.send_sync.assert_awaited_once_with(
+        Message(resource="/ro/values", action=Action.POST, data={"uid": 5144, "value": 59})
+    )
+
+    appliance.session.send_sync.reset_mock()
+    with pytest.raises(ServiceValidationError) as err:
+        await number.async_set_native_value(15)
+    assert err.value.translation_key == "invalid_enum_number"
+    assert err.value.translation_placeholders == {
+        "value": "15",
+        "allowed": "0, 30-99",
+        "unit": "°C",
+    }
+    appliance.session.send_sync.assert_not_awaited()

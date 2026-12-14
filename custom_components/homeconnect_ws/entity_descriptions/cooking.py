@@ -37,6 +37,34 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from homeconnect_websocket import HomeAppliance
+    from homeconnect_websocket.entities import Entity as HcEntity
+
+
+def _meatprobe_temperature_v2(entity: HcEntity) -> int | None:
+    """Return the integer target temperature for MeatProbeTemperatureV2, or None when Off."""
+    raw = entity.value_raw
+    if raw is None or raw == 0:
+        return None
+    return int(raw)
+
+
+def _generate_meatprobe_v2_number(appliance: HomeAppliance) -> EntityDescriptions:
+    """Expose MeatProbeTemperatureV2 as a writable number when V1 option is absent."""
+    descriptions: EntityDescriptions = {"number": []}
+    if (
+        "Cooking.Oven.Option.MeatProbeTemperature" not in appliance.entities
+        and "Cooking.Oven.Option.MeatProbeTemperatureV2" in appliance.entities
+    ):
+        descriptions["number"].append(
+            HCNumberEntityDescription(
+                key="number_oven_meatprobe_temperature",
+                entity="Cooking.Oven.Option.MeatProbeTemperatureV2",
+                device_class=NumberDeviceClass.TEMPERATURE,
+                native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+                mode=NumberMode.AUTO,
+            )
+        )
+    return descriptions
 
 
 def _append_oven_cavity_extra_status(
@@ -128,14 +156,29 @@ def generate_oven_status(appliance: HomeAppliance) -> EntityDescriptions:
                 )
             )
 
-        entity = f"Cooking.Oven.Status.Server.Cavity.{group[0]}.MeatProbeSetpointTemperatureCelsius"
-        if entity in appliance.entities:
+        v2_target = f"Cooking.Oven.Status.Cavity.{group[0]}.MeatProbeTemperatureV2"
+        server_target = (
+            f"Cooking.Oven.Status.Server.Cavity.{group[0]}.MeatProbeSetpointTemperatureCelsius"
+        )
+        if v2_target in appliance.entities:
             descriptions["sensor"].append(
                 HCSensorEntityDescription(
                     key=f"sensor_oven_meatprobe_target_temperature_{group[0]}",
                     translation_key="sensor_oven_meatprobe_target_temperature",
                     translation_placeholders={"group_name": group_name},
-                    entity=entity,
+                    entity=v2_target,
+                    device_class=SensorDeviceClass.TEMPERATURE,
+                    native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+                    value_fn=_meatprobe_temperature_v2,
+                )
+            )
+        elif server_target in appliance.entities:
+            descriptions["sensor"].append(
+                HCSensorEntityDescription(
+                    key=f"sensor_oven_meatprobe_target_temperature_{group[0]}",
+                    translation_key="sensor_oven_meatprobe_target_temperature",
+                    translation_placeholders={"group_name": group_name},
+                    entity=server_target,
                     device_class=SensorDeviceClass.TEMPERATURE,
                     native_unit_of_measurement=UnitOfTemperature.CELSIUS,
                 )
@@ -921,6 +964,7 @@ COOKING_ENTITY_DESCRIPTIONS: _EntityDescriptionsDefinitionsType = {
         generate_hob_zones,
         generate_oven_event,
         generate_oven_settings,
+        _generate_meatprobe_v2_number,
     ],
     "number": [
         HCNumberEntityDescription(
